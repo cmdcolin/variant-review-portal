@@ -175,6 +175,8 @@ is the ALT, or the REF at a site with one ALT (as the reads without the ALT):
 - **no read in the child has the allele**: most likely a child miscall
 - **a parent's reads have the allele too**: a parental allele the calls missed,
   or one stray read
+- **a parent's reads were not counted**: the parent has no track in the image,
+  or no read at the site
 - **only the child's reads have the allele**: the candidates that remain
 
 Indels are left uncounted, since an aligner often places one a few bases from

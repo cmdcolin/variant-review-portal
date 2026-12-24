@@ -18,6 +18,9 @@ reads show?** instead. **Clear** takes the answer back.
 | <kbd>/</kbd>                | search                                                            |
 | <kbd>?</kbd>                | show these keys                                                   |
 
+A key pressed while the card under the cursor is scrolled off screen brings the
+card back without answering it. Press the key again to answer.
+
 With the verdict filter on **Unreviewed**, each card leaves the queue once
 answered. The URL holds the filters, the order and the card under the cursor, so
 copying it links to that card in that queue.
@@ -71,3 +74,15 @@ TSV, beside each record's line, id, coordinates, genes and read counts.
 **Import** reads that TSV back, for a second reviewer or a second machine. The
 button counts the cards answered or noted since the last export or import, as
 `Export · 3 new`.
+
+Import adds the file's answers to the ones already here. Where both answer a
+card the file's wins, and the message says how many it replaced. A row the file
+leaves `unreviewed` changes nothing.
+
+Tabs open on the same portal share one review. If the browser refuses to store
+an answer, because its storage is full or blocked, a red bar says so: Export
+before you leave the page.
+
+Import finds a record by its position, ID and alleles, so answers carry over to
+a re-annotated or refiltered VCF. An event is found by its name, and only where
+its loci overlap the ones in the file.

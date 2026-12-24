@@ -169,11 +169,24 @@ test('the counts on a card’s lanes say how far the reads support it', () => {
       supportOf([lane(0), lane(0)]),
       supportOf([lane(12), lane(3)]),
       supportOf([lane(12), lane(0)]),
-      // one panel, or a control that was never counted
+      // one panel
+      supportOf([lane(12)]),
       supportOf([lane(undefined), lane(5)]),
+      // a control nobody counted, or with no read there, is not a clean one
       supportOf([lane(12), lane(undefined)]),
+      supportOf([lane(12), { reads: 0, depth: 0 }]),
+      supportOf([lane(12), lane(undefined), lane(3)]),
     ],
-    ['none', 'control', 'sample', 'uncounted', 'sample'],
+    [
+      'none',
+      'control',
+      'sample',
+      'sample',
+      'uncounted',
+      'unchecked',
+      'unchecked',
+      'control',
+    ],
   )
   const [bnd, del] = cards()
   assert.deepEqual([bnd.support, del.support], ['sample', 'uncounted'])
@@ -188,7 +201,7 @@ test('a manifest with no links column still builds cards, uncounted', () => {
         name: 't',
         labels: ['t'],
         rows: parseManifest(
-          `${old}\n1_a.png\tchr3:1-2 chr10:3-4\ta\t8\tder3\tok`,
+          `${old}\n1_a.png\tchr3:24900-25100 chr10:57900-58100\ta\t8\tder3\tok`,
         ),
       },
     ],
@@ -208,7 +221,14 @@ test('the support filter leaves the cards of one kind', () => {
   }
   assert.deepEqual(
     all.filter(c => matches(c, filter)).map(c => c.id),
-    ['8', 'event:der3'],
+    ['8'],
+  )
+  // the control's run drew no image of the event
+  assert.deepEqual(
+    all
+      .filter(c => matches(c, { ...filter, support: 'unchecked' }))
+      .map(c => c.id),
+    ['event:der3'],
   )
 })
 
@@ -234,6 +254,43 @@ test('a manifest rendered from another VCF is refused', () => {
         ],
       }),
     /line 99 is not a record of this VCF/,
+  )
+})
+
+const set = (name, rows) => ({ name, labels: [name], rows })
+
+test('an image of another record is refused, in any set or context', () => {
+  // a header line written after the render moves every record down one
+  const [first, ...rest] = VCF.split('\n')
+  const later = [first, '##added="later"', ...rest].join('\n')
+  const only = line =>
+    parseManifest(
+      [head, TUMOR.split('\n').find(l => l.includes(`\t${line}\t`))].join('\n'),
+    )
+  assert.throws(
+    () => buildCards({ vcfText: later, sets: [set('t', only(9))] }),
+    /2_del.png shows chr1:8400-9772, and line 9 of this VCF is chr3:25000: .*different version/,
+  )
+  const good = set('t', only(9))
+  const stale = parseManifest(`${head}\nw.png\tchr2:1-60000\t\t9\t\t\tok`)
+  for (const other of [
+    { sets: [good, set('n', stale)] },
+    { sets: [good], contexts: [{ name: 'wide', rows: stale }] },
+  ]) {
+    assert.throws(
+      () => buildCards({ vcfText: VCF, ...other }),
+      /w.png shows chr2:1-60000/,
+    )
+  }
+  // jb2export writes a contig's name in the header's case
+  assert.equal(
+    buildCards({
+      vcfText: VCF,
+      sets: [
+        set('t', parseManifest(`${head}\nx.png\tCHR1:8400-9772\t\t9\t\t\tok`)),
+      ],
+    }).length,
+    1,
   )
 })
 
@@ -297,13 +354,13 @@ test('a link opens the view the manifest says the image was drawn in', () => {
   const view = {
     type: 'LinearGenomeView',
     assembly: 'hg38',
-    loc: 'chr1:1-2 chr1:300-400',
+    loc: 'chr1:8900-9100 chr1:9300-9400',
     tracks: [{ trackId: 't', readConnections: 'arc', layoutOrder: 'split' }],
   }
   const rows = parseManifest(
     [
       'file\tlocs\tname\tline\tevent\tlinks\talt\tspec\tstatus',
-      `2_del.png\tchr1:1-2 chr1:300-400\t\t9\t\t3\t\t${JSON.stringify(view)}\tok`,
+      `2_del.png\tchr1:8900-9100 chr1:9300-9400\t\t9\t\t3\t\t${JSON.stringify(view)}\tok`,
       '3_ins.png\tchr1:4400-5600\tins1\t10\t\t\t\t\tfailed',
     ].join('\n'),
   )
@@ -345,9 +402,145 @@ test('verdicts round-trip through the exported TSV', () => {
   const tsv = toTsv(all, { 8: 'real', 'event:der3': 'artifact' })
   const { changes, applied, unknown } = fromTsv(tsv, all)
   assert.deepEqual(
-    [changes['8'], changes['event:der3'], changes['9'], applied, unknown],
-    ['real', 'artifact', null, 4, 0],
+    [changes, applied, unknown],
+    [{ 8: 'real', 'event:der3': 'artifact' }, 2, 0],
   )
+})
+
+test('a second reviewer’s file leaves the answers it has none for', () => {
+  const all = cards()
+  const theirs = fromTsv(toTsv(all, { 9: 'real' }, { 10: 'faint' }), all)
+  assert.deepEqual(
+    [
+      mergeEdits({ 8: 'artifact', 9: 'unsure' }, theirs.changes),
+      mergeEdits({ 8: 'check the normal' }, theirs.notes),
+      theirs.applied,
+      theirs.noted,
+    ],
+    [
+      { 8: 'artifact', 9: 'real' },
+      { 8: 'check the normal', 10: 'faint' },
+      1,
+      1,
+    ],
+  )
+})
+
+// one site split to a line per ALT, and two deletions from one base
+const SPLIT = [
+  '##fileformat=VCFv4.3',
+  '##INFO=<ID=SVTYPE,Number=1,Type=String,Description="">',
+  '##INFO=<ID=END,Number=1,Type=Integer,Description="">',
+  '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
+  'chr1\t100\t.\tA\tG\t.\tPASS\t.',
+  'chr1\t100\t.\tA\tT\t.\tPASS\t.',
+  `chr1\t200\t.\tA\tA${'ACGT'.repeat(30)}C\t.\tPASS\t.`,
+  `chr1\t200\t.\tA\tA${'ACGT'.repeat(30)}G\t.\tPASS\t.`,
+  'chr1\t300\t.\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=400',
+  'chr1\t300\t.\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=900',
+]
+
+function splitCards(vcfLines) {
+  const rows = vcfLines.flatMap((l, i) =>
+    l.startsWith('#') ? [] : [`${i}.png\tchr1:1-1000\t\t${i + 1}\t\t\tok`],
+  )
+  return buildCards({
+    vcfText: vcfLines.join('\n'),
+    sets: [
+      {
+        name: 't',
+        labels: ['t'],
+        rows: parseManifest([head, ...rows].join('\n')),
+      },
+    ],
+  })
+}
+
+test('records at one position keep their own verdicts through a TSV', () => {
+  const all = splitCards(SPLIT)
+  const given = {
+    5: 'real',
+    6: 'artifact',
+    7: 'real',
+    8: 'artifact',
+    9: 'real',
+    10: 'artifact',
+  }
+  const tsv = toTsv(all, given)
+  const back = fromTsv(tsv, all)
+  assert.deepEqual([back.changes, back.unknown], [given, 0])
+  // the ALT called an artifact is filtered out of the next callset
+  const without = splitCards(SPLIT.filter(l => !l.includes('\tA\tT\t')))
+  const next = fromTsv(tsv, without)
+  assert.deepEqual(
+    [next.changes[5], next.applied, next.unknown],
+    ['real', 5, 1],
+  )
+  assert.ok(tsv.split('\n').every(l => l.length < 200))
+})
+
+test('a file from before the alleles column still finds its records', () => {
+  const all = cards()
+  const old = [
+    'id\tline\tvcf_id\tchrom\tpos\tverdict\tnote',
+    '80\t80\ta\tchr3\t25000\treal\t',
+    'event:der3\t\t\t\t\tartifact\t',
+  ].join('\n')
+  assert.deepEqual(fromTsv(old, all).changes, {
+    8: 'real',
+    'event:der3': 'artifact',
+  })
+})
+
+function withoutColumn(tsv, column) {
+  const rows = tsv.split('\n').map(l => l.split('\t'))
+  const at = rows[0].indexOf(column)
+  return rows.map(f => f.toSpliced(at, 1).join('\t')).join('\n')
+}
+
+test('a file that cannot tell two records apart answers neither if one is gone', () => {
+  const all = splitCards(SPLIT)
+  const old = withoutColumn(
+    toTsv(all, { 5: 'real', 6: 'artifact', 10: 'artifact' }),
+    'alleles',
+  )
+  assert.deepEqual(fromTsv(old, all).changes, {
+    5: 'real',
+    6: 'artifact',
+    10: 'artifact',
+  })
+  const fewer = splitCards(
+    SPLIT.filter(l => !l.includes('\tA\tT\t') && !l.includes('END=900')),
+  )
+  const { changes, unknown } = fromTsv(old, fewer)
+  // the 600 bp deletion's answer is not the 100 bp one's either
+  assert.deepEqual([changes, unknown], [{}, 3])
+})
+
+test('an answer with no card, or that no button offers, is counted and not kept', () => {
+  const all = cards()
+  const rows = [
+    'id\tchrom\tpos\tvcf_id\tverdict\tnote',
+    'event:gone\t\t\t\treal\t',
+    '8\tchr3\t25000\ta\tsupports\tkeep me',
+  ].join('\n')
+  const { changes, notes, applied, unknown, unoffered } = fromTsv(rows, all)
+  assert.deepEqual(
+    [changes, notes, applied, unknown, unoffered],
+    [{}, { 8: 'keep me' }, 0, 1, 1],
+  )
+})
+
+test('an event name met again elsewhere in the genome is another event', () => {
+  const all = cards()
+  const tsv = toTsv(all, { 'event:der3': 'artifact' })
+  const moved = tsv.replaceAll(
+    /^(event:der3\t.*?)chr3:\S+ \S+ \S+/gm,
+    '$1chr7:1-9',
+  )
+  assert.notEqual(moved, tsv)
+  const { changes, unknown } = fromTsv(moved, all)
+  assert.deepEqual([changes, unknown], [{}, 1])
 })
 
 test('a verdict or note counts as unexported until an export or import holds it', () => {
@@ -387,7 +580,7 @@ test('a verdict follows its record into a re-annotated callset', () => {
     changes[reannotated.find(c => c.title === title).id]
   assert.deepEqual(
     [verdictOn('a'), verdictOn('chr1:9,000'), verdictOn('ins1'), unknown],
-    ['real', 'artifact', null, 0],
+    ['real', 'artifact', undefined, 0],
   )
 })
 
@@ -520,7 +713,7 @@ test('a note travels with its verdict through export and import', () => {
   )
   assert.ok(first.endsWith('NUP93,UCK2\tHIGH\t\tt=4\tsample\treal\tclean fan'))
   const back = fromTsv(tsv, all)
-  assert.deepEqual(back.changes, { 10: 'real', 11: null })
+  assert.deepEqual(back.changes, { 10: 'real' })
   assert.deepEqual(back.notes, { 10: 'clean fan', 11: 'homopolymer' })
 })
 
@@ -735,6 +928,46 @@ test('--support groups the queue on the caller’s counts where a record has the
     callerCounted('AD,NAD')[0].lanes.map(l => l.reads),
     [32, 42],
   )
+})
+
+const germlineSupport = vcfText =>
+  buildCards({
+    vcfText,
+    support: parseSupport('TUMOR:AD,NORMAL:AD'),
+    sets: [
+      {
+        name: 'r',
+        labels: ['r'],
+        rows: parseManifest(
+          [head, '1.png\tchr1:800-1000\tgerm\t6\t\t\tok'].join('\n'),
+        ),
+      },
+    ],
+  })[0].support
+
+test('an AD declared Number=. still leads with the REF’s reads', () => {
+  const loose = CALLER_COUNTED.replace('ID=AD,Number=R', 'ID=AD,Number=.')
+  assert.equal(germlineSupport(loose.replace('18,7', '30,0')), 'sample')
+  assert.equal(germlineSupport(loose), 'control')
+  // a caller that leaves the REF's count out has still counted the ALT
+  assert.equal(
+    germlineSupport(CALLER_COUNTED.replace('18,7', '.,7')),
+    'control',
+  )
+  assert.equal(
+    germlineSupport(CALLER_COUNTED.replace('18,7', '.')),
+    'unchecked',
+  )
+})
+
+test('a control with no read at the site is not counted', () => {
+  const loose = CALLER_COUNTED.replace('ID=AD,Number=R', 'ID=AD,Number=.')
+  assert.equal(
+    germlineSupport(CALLER_COUNTED.replace('18,7', '0,0')),
+    'unchecked',
+  )
+  // split from a site of two ALTs with its counts left whole
+  assert.equal(germlineSupport(loose.replace('18,7', '30,0,0')), 'sample')
 })
 
 test('a VCF says what --support can name: its samples and numeric FORMAT keys', () => {

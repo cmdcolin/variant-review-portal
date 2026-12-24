@@ -421,6 +421,48 @@ test('the support filter reads the novel allele in the child and the parents', (
   assert.equal(byPos[200], 'uncounted')
 })
 
+test('a parent no read was counted for leaves a candidate unchecked', () => {
+  const [bare] = buildCards({
+    vcfText: QUEUE,
+    sets: [
+      {
+        name: 'reads',
+        labels: ['HG02024', 'HG02026', 'HG02025'],
+        rows: parseManifest(
+          MANIFEST.replace('9/20,0/18,6/20', '9/20,0/18,0/0'),
+        ),
+      },
+    ],
+    trio: { trio, members, transmission: [] },
+  })
+  assert.equal(bare.support, 'unchecked')
+})
+
+test('a parent’s haploid no-call `.` is missing, not an allele', () => {
+  const vcfText = QUEUE.replace(/^(1\t100\t.*)$/m, line =>
+    line
+      .split('\t')
+      .map((f, i) => (i > 8 && f.startsWith('0|0') ? '.' : f))
+      .join('\t'),
+  )
+  assert.notEqual(vcfText, QUEUE)
+  const site = buildCards({
+    vcfText,
+    sets: [
+      {
+        name: 'reads',
+        labels: ['HG02024', 'HG02026', 'HG02025'],
+        rows: parseManifest(MANIFEST),
+      },
+    ],
+    trio: { trio, members, transmission: [] },
+  }).find(c => c.pos === 100)
+  assert.deepEqual(
+    [site.cls, ...site.trio.members.map(m => m.gt)],
+    ['unsettled', '0|1', '.', '.'],
+  )
+})
+
 test('a trio export carries the class and genotypes, and its verdicts read back', () => {
   const cards = trioCards()
   const choices = trioVerdicts(members)
@@ -432,12 +474,7 @@ test('a trio export carries the class and genotypes, and its verdicts read back'
     /\tmissed:mother\t\tdeNovoCandidate\tHG02024=0\|1;HG02026=0\|0;HG02025=0\|0$/,
   )
   const { changes, applied } = fromTsv(tsv, cards, choices)
-  assert.deepEqual(changes, {
-    5: 'missed:mother',
-    6: 'copyNumber',
-    7: null,
-    8: null,
-  })
-  assert.equal(applied, 4)
+  assert.deepEqual(changes, { 5: 'missed:mother', 6: 'copyNumber' })
+  assert.equal(applied, 2)
   assert.deepEqual(tallyVerdicts(cards, changes, choices)['missed:mother'], 1)
 })

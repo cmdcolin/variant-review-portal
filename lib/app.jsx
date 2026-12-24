@@ -23,6 +23,13 @@ import {
   QUESTION,
   VERDICTS,
 } from './review.mjs'
+import {
+  countReplaced,
+  inView,
+  offeredOnly,
+  SCROLL_MS,
+  useSaved,
+} from './saved.mjs'
 
 const IMPACTS = ['HIGH', 'MODERATE', 'LOW', 'MODIFIER']
 const GENES_SHOWN = 4
@@ -674,13 +681,15 @@ function Table({
   )
 }
 
+// where a scroll puts a card: below the header, and a row below the table's
+const topOf = el => Number.parseFloat(getComputedStyle(el).scrollMarginTop)
+
 export function App({ data }) {
   const choices = data.verdicts ?? VERDICTS
   const question = data.question ?? QUESTION
   // Verdicts, notes and the filters in the address start empty on both sides of
   // hydration and arrive on mount: the server has no way to know them, and
   // rendering a guess is a mismatch.
-  const [ready, setReady] = useState(false)
   const [verdicts, setVerdicts] = useState({})
   const [notes, setNotes] = useState({})
   const [exported, setExported] = useState({ verdicts: {}, notes: {} })
@@ -700,34 +709,58 @@ export function App({ data }) {
 
   const nodes = useRef(new Map())
   const wantScroll = useRef(false)
+  const scrolledAt = useRef(-Infinity)
+  const tabbing = useRef(false)
   const fileInput = useRef(null)
   const searchInput = useRef(null)
   const headerEl = useRef(null)
   const msgTimer = useRef(undefined)
 
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem(storageKey(data.portalId)) ?? '{}',
-      )
-      const offered = new Set(choices.map(b => b.v))
-      setVerdicts(
-        Object.fromEntries(
-          Object.entries(saved.verdicts ?? {}).filter(([, v]) =>
-            offered.has(v),
-          ),
-        ),
-      )
-      setNotes(saved.notes ?? {})
-      setExported(saved.exported ?? { verdicts: {}, notes: {} })
+  const state = useMemo(
+    () => ({
+      verdicts,
+      notes,
+      exported,
+      keys: keysOpen,
+      fit,
+      context: contextOpen,
+      record: recordOpen,
+      overview: overviewOpen,
+    }),
+    [
+      verdicts,
+      notes,
+      exported,
+      keysOpen,
+      fit,
+      contextOpen,
+      recordOpen,
+      overviewOpen,
+    ],
+  )
+  const { ready, failed } = useSaved({
+    key: storageKey(data.portalId),
+    state,
+    read: saved => ({
+      verdicts: offeredOnly(saved.verdicts, choices),
+      notes: saved.notes ?? {},
+      exported: { verdicts: {}, notes: {}, ...saved.exported },
+    }),
+    answers: {
+      verdicts: setVerdicts,
+      notes: setNotes,
+      exported: setExported,
+    },
+    onLoad: saved => {
       setKeysOpen(!!saved.keys)
       setFit(saved.fit ?? true)
       setContextOpen(!!saved.context)
       setRecordOpen(!!saved.record)
       setOverviewOpen(!!saved.overview)
-    } catch {
-      /* private window, or site data blocked */
-    }
+    },
+  })
+
+  useEffect(() => {
     const {
       sort: hashSort,
       view: hashView,
@@ -741,42 +774,7 @@ export function App({ data }) {
       wantScroll.current = true
       setCursor(card)
     }
-    setReady(true)
-  }, [data.portalId, choices])
-
-  useEffect(() => {
-    if (!ready) {
-      return
-    }
-    try {
-      localStorage.setItem(
-        storageKey(data.portalId),
-        JSON.stringify({
-          verdicts,
-          notes,
-          exported,
-          keys: keysOpen,
-          fit,
-          context: contextOpen,
-          record: recordOpen,
-          overview: overviewOpen,
-        }),
-      )
-    } catch {
-      /* nothing to do; the page still works for this session */
-    }
-  }, [
-    ready,
-    data.portalId,
-    verdicts,
-    notes,
-    exported,
-    keysOpen,
-    fit,
-    contextOpen,
-    recordOpen,
-    overviewOpen,
-  ])
+  }, [])
 
   useEffect(() => {
     if (ready) {
@@ -835,18 +833,26 @@ export function App({ data }) {
     [data.cards, verdicts, notes, exported],
   )
 
+  const reveal = useCallback(
+    id => {
+      scrolledAt.current = performance.now()
+      nodes.current.get(id)?.scrollIntoView({
+        block: view === 'table' ? 'nearest' : 'start',
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'auto'
+          : 'smooth',
+      })
+    },
+    [view],
+  )
+
   useEffect(() => {
     if (!ready || !wantScroll.current) {
       return
     }
     wantScroll.current = false
-    nodes.current.get(cursor)?.scrollIntoView({
-      block: view === 'table' ? 'nearest' : 'start',
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
-        ? 'auto'
-        : 'smooth',
-    })
-  }, [ready, cursor, view])
+    reveal(cursor)
+  }, [ready, cursor, reveal])
 
   // One timer rather than one per message: two messages inside five seconds and
   // the first one's timer wipes the second.
@@ -885,14 +891,8 @@ export function App({ data }) {
   const answer = useCallback(
     (at, val) => {
       const ids = selection.includes(at) ? selection : [at]
-      const next = { ...verdicts }
-      for (const id of ids) {
-        if (val) {
-          next[id] = val
-        } else {
-          delete next[id]
-        }
-      }
+      const changes = Object.fromEntries(ids.map(id => [id, val]))
+      const next = mergeEdits(verdicts, changes)
       const stays = card => matches(card, { ...filter, verdicts: next })
       const answered = new Set(ids)
       const first = visible.findIndex(c => answered.has(c.id))
@@ -907,7 +907,7 @@ export function App({ data }) {
             )?.id ?? null),
       )
       setAnchor(null)
-      setVerdicts(next)
+      setVerdicts(prev => mergeEdits(prev, changes))
       if (ids.length > 1) {
         say(
           val
@@ -953,6 +953,10 @@ export function App({ data }) {
       if (!visible.length) {
         return
       }
+      // Enter is then for the row, not for the button that was clicked last
+      if (view === 'table') {
+        document.activeElement?.blur()
+      }
       const i = visible.findIndex(c => c.id === cursor)
       const next =
         i === -1
@@ -963,7 +967,7 @@ export function App({ data }) {
       wantScroll.current = true
       setCursor(visible[next].id)
     },
-    [visible, cursor],
+    [visible, cursor, view],
   )
 
   useEffect(() => {
@@ -971,6 +975,7 @@ export function App({ data }) {
       if (e.metaKey || e.ctrlKey || e.altKey) {
         return
       }
+      tabbing.current = e.key === 'Tab'
       const t = e.target
       if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) {
         if (
@@ -982,6 +987,14 @@ export function App({ data }) {
         return
       }
       const here = visible.some(c => c.id === cursor) ? cursor : null
+      // Enter presses whatever control has the focus, and opens a table row
+      // only where none does
+      if (
+        e.key === 'Enter' &&
+        (view !== 'table' || !here || t.closest?.('a, button, summary'))
+      ) {
+        return
+      }
       const act = {
         '/': () => {
           searchInput.current?.focus()
@@ -1041,9 +1054,7 @@ export function App({ data }) {
           }
         },
         Enter: () => {
-          if (view === 'table' && here) {
-            openCard(here)
-          }
+          openCard(here)
         },
       }[e.key]
       if (act) {
@@ -1058,16 +1069,64 @@ export function App({ data }) {
         return
       }
       e.preventDefault()
+      // a key held down would answer the whole of an Unreviewed queue
+      if (e.repeat) {
+        return
+      }
+      const el = nodes.current.get(id)
+      // Scrolled away from by hand, the card under the cursor is not the one
+      // being read. A scroll of the page's own is still on its way to it.
+      if (
+        el &&
+        performance.now() - scrolledAt.current > SCROLL_MS &&
+        !inView(el, topOf(el))
+      ) {
+        setCursor(id)
+        reveal(id)
+        say('This card was off screen. Press the key again to answer it.')
+        return
+      }
       if (id !== cursor) {
         wantScroll.current = true
       }
       answer(id, val)
     }
+    // tabbing into a card makes it the one the keys answer
+    function onFocusIn() {
+      if (!tabbing.current) {
+        return
+      }
+      tabbing.current = false
+      const [id, el] =
+        [...nodes.current].find(([, node]) =>
+          node.contains(document.activeElement),
+        ) ?? []
+      if (id && id !== cursor) {
+        pick(id, false)
+      }
+      // the browser scrolls a control only as far as under the header
+      if (id && !inView(el, topOf(el))) {
+        reveal(id)
+      }
+    }
     document.addEventListener('keydown', onKey)
+    document.addEventListener('focusin', onFocusIn)
     return () => {
       document.removeEventListener('keydown', onKey)
+      document.removeEventListener('focusin', onFocusIn)
     }
-  }, [move, answer, openCard, visible, cursor, view, choices])
+  }, [
+    move,
+    answer,
+    openCard,
+    pick,
+    reveal,
+    say,
+    visible,
+    cursor,
+    view,
+    choices,
+  ])
 
   // Changing a filter can strand the cursor on a card that is no longer
   // listed; there is no position to hold on to, so it goes to the top.
@@ -1112,12 +1171,23 @@ export function App({ data }) {
         verdicts: mergeEdits(prev.verdicts, res.changes),
         notes: mergeEdits(prev.notes, res.notes),
       }))
+      const replaced = countReplaced([
+        [verdicts, res.changes],
+        [notes, res.notes],
+      ])
       say(
-        `${plural(res.applied, 'verdict')} read in${
-          res.unknown
-            ? `, ${res.unknown} for records this portal does not carry`
-            : ''
-        }.`,
+        `${[
+          `${plural(res.applied, 'verdict')}${res.noted ? ` and ${plural(res.noted, 'note')}` : ''} read in`,
+          ...(replaced
+            ? [`replacing yours on ${plural(replaced, 'card')}`]
+            : []),
+          ...(res.unknown
+            ? [`${res.unknown} for records this portal does not carry`]
+            : []),
+          ...(res.unoffered
+            ? [`${res.unoffered} with an answer this portal does not offer`]
+            : []),
+        ].join(', ')}.`,
       )
     })
     reader.readAsText(file)
@@ -1184,6 +1254,12 @@ export function App({ data }) {
   return (
     <>
       <header ref={headerEl}>
+        {failed ? (
+          <div className="unsaved" role="alert">
+            Answers are not being saved: this browser’s storage is full or
+            blocked. Export before you leave the page.
+          </div>
+        ) : null}
         <h1>{data.title}</h1>
         <span className="eyebrow">{data.eyebrow}</span>
         <div className="progress">

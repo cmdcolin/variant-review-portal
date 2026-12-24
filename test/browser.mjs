@@ -149,7 +149,21 @@ const trioBuild = spawnSync(
 )
 assert.equal(trioBuild.status, 0, trioBuild.stderr)
 
+const verdictOf = (page, id) =>
+  page.$eval(`.card[data-id="${id}"]`, el => el.dataset.verdict)
+
+// polled on a timer: a tab behind another gets no animation frames
+const shows = (page, id, verdict) =>
+  page.waitForFunction(
+    (i, want) =>
+      document.querySelector(`.card[data-id="${i}"]`)?.dataset.verdict === want,
+    { timeout: 5000, polling: 50 },
+    id,
+    verdict,
+  )
+
 const browser = await launch({
+  protocolTimeout: 20_000,
   executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
   args: ['--no-sandbox', '--allow-file-access-from-files'],
 })
@@ -213,6 +227,12 @@ try {
     'realtrue',
   )
 
+  // the button just clicked does not take the Enter meant for the row
+  await page.click('[data-name="view"] [data-value="table"]')
+  await page.keyboard.press('j')
+  await page.keyboard.press('Enter')
+  assert.equal(await count('.card'), 1)
+
   await page.keyboard.press('t')
   assert.ok(
     await page.$eval(
@@ -235,6 +255,138 @@ try {
   assert.equal(await text('#export'), 'Export')
   await page.reload({ waitUntil: 'networkidle0' })
   assert.equal(await text('#export'), 'Export')
+
+  // a second tab on the same portal: each keeps what the other answered
+  await page.goto(url, { waitUntil: 'networkidle0' })
+  await page.reload({ waitUntil: 'networkidle0' })
+  const second = await browser.newPage()
+  second.on('pageerror', e => problems.push(e.message))
+  await second.goto(url, { waitUntil: 'networkidle0' })
+  await page.bringToFront()
+  await page.click('.card[data-id="7"] [data-v="artifact"]')
+  await shows(second, '7', 'artifact')
+  await second.bringToFront()
+  await second.click('.card[data-id="event:der3"] [data-v="unsure"]')
+  await shows(page, 'event:der3', 'unsure')
+  await page.bringToFront()
+  await page.click('.card[data-id="7"] .unanswer')
+  await shows(second, '7', '')
+  await page.reload({ waitUntil: 'networkidle0' })
+  assert.deepEqual(
+    [
+      await verdictOf(page, '6'),
+      await verdictOf(page, '7'),
+      await verdictOf(page, 'event:der3'),
+    ],
+    ['real', '', 'unsure'],
+  )
+  // a tab that saves before it has seen the other's answer leaves it out, and
+  // the other puts it back
+  await second.evaluate(() => {
+    const key = Object.keys(localStorage).find(k => k.startsWith('variant-'))
+    const saved = JSON.parse(localStorage.getItem(key))
+    delete saved.verdicts['event:der3']
+    delete saved.at.verdicts['event:der3']
+    localStorage.setItem(key, JSON.stringify(saved))
+  })
+  await second.waitForFunction(
+    () => {
+      const key = Object.keys(localStorage).find(k => k.startsWith('variant-'))
+      return JSON.parse(localStorage.getItem(key)).verdicts['event:der3']
+    },
+    { timeout: 5000, polling: 50 },
+  )
+  assert.equal(await verdictOf(page, 'event:der3'), 'unsure')
+  await second.close()
+
+  // a second reviewer's file, which writes every card
+  const theirs = path.join(dir, 'theirs.tsv')
+  fs.writeFileSync(
+    theirs,
+    [
+      'id\tchrom\tpos\tvcf_id\tverdict\tnote',
+      '6\tchr1\t100\tfus\tunreviewed\t',
+      '7\tchr2\t200\tins\treal\tfaint',
+      'event:der3\t\t\t\tartifact\t',
+    ].join('\n'),
+  )
+  const input = await page.$('#importfile')
+  await input.uploadFile(theirs)
+  await shows(page, '7', 'real')
+  assert.equal(
+    await text('#msg'),
+    '2 verdicts and 1 note read in, replacing yours on 1 card.',
+  )
+  assert.equal(await verdictOf(page, '6'), 'real')
+  assert.equal(
+    await page.$eval('.card[data-id="6"] input.note', el => el.value),
+    'clean fan',
+  )
+
+  // Enter presses the focused control rather than the cursor's
+  await page.focus('#keysbtn')
+  await page.keyboard.press('Enter')
+  assert.equal(
+    await page.$eval('#keysbtn', el => el.getAttribute('aria-expanded')),
+    'true',
+  )
+  await page.keyboard.press('Enter')
+
+  // tabbing into a card moves the cursor there
+  await page.focus('.card[data-id="7"] input.note')
+  await page.focus('.card[data-id="6"] [data-v="real"]')
+  // the answer lands there even with Tab still held
+  await page.keyboard.down('Tab')
+  await page.keyboard.press('2')
+  await page.keyboard.up('Tab')
+  assert.equal(
+    await page.$eval('.card[data-current]', el => el.dataset.id),
+    '6',
+  )
+  assert.equal(await verdictOf(page, '6'), 'unsure')
+  await page.keyboard.press('1')
+
+  // a card scrolled away from is brought back, not answered
+  await page.evaluate(() => {
+    document.activeElement.blur()
+    document.body.style.paddingBottom = '3000px'
+  })
+  await page.keyboard.press('j')
+  await page.keyboard.press('k')
+  await new Promise(resolve => {
+    setTimeout(resolve, 1500)
+  })
+  await page.evaluate(() => {
+    scrollTo({ top: document.body.scrollHeight, behavior: 'instant' })
+  })
+  await page.keyboard.press('3')
+  assert.equal(await verdictOf(page, '6'), 'real')
+  assert.match(await text('#msg'), /off screen/)
+  await page.keyboard.press('3')
+  assert.equal(await verdictOf(page, '6'), 'artifact')
+
+  // storage that refuses a write says so until it takes one
+  assert.equal(await count('.unsaved'), 0)
+  await page.evaluate(() => {
+    const real = Object.getOwnPropertyDescriptor(Storage.prototype, 'setItem')
+    globalThis.restore = () => {
+      Object.defineProperty(Storage.prototype, 'setItem', real)
+    }
+    Storage.prototype.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+  })
+  await page.keyboard.press('2')
+  await page.waitForSelector('.unsaved', { timeout: 5000 })
+  await page.evaluate(() => {
+    globalThis.restore()
+  })
+  await page.keyboard.press('1')
+  await page.waitForFunction(() => !document.querySelector('.unsaved'), {
+    timeout: 5000,
+  })
+  await page.reload({ waitUntil: 'networkidle0' })
+  assert.equal(await verdictOf(page, '6'), 'real')
 
   await page.goto(
     pathToFileURL(path.join(trioDir, 'portal', 'index.html')).href,

@@ -34,7 +34,8 @@ chromosomes as the panels of a breakpoint split view instead.
   - Left out, the build stops and lists the VCF's samples and numeric FORMAT
     keys.
   - The support filter splits the queue into calls with no supporting read,
-    calls supported in a control too, and calls supported in the sample alone.
+    calls supported in a control too, calls with a control that was not counted
+    or has no read there, and calls supported in the sample alone.
 - **jb2export's counts** sit beside the caller's as a second opinion: the split
   reads joining the windows, and, where the ALT spells out the change, the reads
   with the ALT of those covering it (`3 split + 4 gapped of 56 reads`).
