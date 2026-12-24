@@ -473,7 +473,7 @@ test('records at one position keep their own verdicts through a TSV', () => {
   const without = splitCards(SPLIT.filter(l => !l.includes('\tA\tT\t')))
   const next = fromTsv(tsv, without)
   assert.deepEqual(
-    [next.changes[5], next.applied, next.unknown],
+    [next.changes?.[5], next.applied, next.unknown],
     ['real', 5, 1],
   )
   assert.ok(tsv.split('\n').every(l => l.length < 200))
@@ -577,7 +577,7 @@ test('a verdict follows its record into a re-annotated callset', () => {
   })
   const { changes, unknown } = fromTsv(tsv, reannotated)
   const verdictOn = title =>
-    changes[reannotated.find(c => c.title === title).id]
+    changes?.[reannotated.find(c => c.title === title).id]
   assert.deepEqual(
     [verdictOn('a'), verdictOn('chr1:9,000'), verdictOn('ins1'), unknown],
     ['real', 'artifact', undefined, 0],
@@ -849,6 +849,18 @@ test('the reads with a one-panel record’s ALT are its lanes’ counts', () => 
   assert.match(
     toTsv([braf], {}),
     /\tp\.Val640Glu\ttumor=31\/66;normal=0\/52\tsample\t/,
+  )
+})
+
+test('a facet the header does not define is refused', () => {
+  assert.throws(
+    () =>
+      buildCards({
+        vcfText: VCF,
+        sets: [{ name: 't', labels: ['t'], rows: parseManifest(TUMOR) }],
+        facets: ['CLNSGI'],
+      }),
+    /--facet CLNSGI: neither the VCF header nor a record/,
   )
 })
 

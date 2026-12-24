@@ -13,14 +13,21 @@ pnpm test           # the card and review logic, no browser
 pnpm test:browser   # a built portal driven in Chrome
 ```
 
-`test/browser.mjs` needs puppeteer's Chrome, or `PUPPETEER_EXECUTABLE_PATH`.
+`test/browser.mjs` needs puppeteer's Chrome
+(`pnpm exec puppeteer browsers install chrome`), or `PUPPETEER_EXECUTABLE_PATH`.
 
-## Lint and format
+## Lint, types and format
 
 ```bash
 pnpm lint
+pnpm typecheck
 pnpm format
 ```
+
+CI runs these and the tests on every push.
+
+`lib/saved.mjs` and `lib/errors.mjs` are the same files in gene-review-portal:
+change both.
 
 ## Screenshots
 

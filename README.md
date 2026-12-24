@@ -8,7 +8,8 @@ answers as TSV.
 
 Live portals:
 
-- [COLO829 structural variants](https://jbrowse.org/demos/colo829_review/) on ONT
+- [COLO829 structural variants](https://jbrowse.org/demos/colo829_review/) on
+  ONT
 - [HG008-T](https://jbrowse.org/demos/hg008_review/) on PacBio HiFi
 - [COLO829 coding variants](https://jbrowse.org/demos/colo829_snv_review/)
 - [1000 Genomes KHV trio](https://jbrowse.org/demos/khv_trio_review/)
@@ -48,13 +49,12 @@ the FORMAT keys the caller counts supporting reads under, in the same order, and
 the portal groups the queue by them. The same commands build a portal from a VCF
 of SNVs and indels.
 
-
 ## Documentation
 
 - [Rendering and building](docs/rendering.md): the `jb2export` runs, the
   zoomed-out panel, copy number, links into JBrowse
-- [Card contents](docs/cards.md): each kind of SV, read counts, genes,
-  facets, events
+- [Card contents](docs/cards.md): each kind of SV, read counts, genes, facets,
+  events
 - [Reviewing](docs/reviewing.md): keys, the table, runs of cards, your own
   question, export and import
 - [Reviewing a trio](docs/trio-review.md): `variant-review-trio-sites` and
@@ -76,9 +76,9 @@ of SNVs and indels.
   [complex rearrangements](https://jbrowse.org/jb2/docs/tutorials/cancer_sv/)
   tutorials
 
-variant-review-portal is an example app: its cards, keys and questions fit
-the reviews it was built for. A review that needs others may be within reach
-of a coding agent working from this code, which can write the bespoke cards,
+variant-review-portal is an example app: its cards, keys and questions fit the
+reviews it was built for. A review that needs others may be within reach of a
+coding agent working from this code, which can write the bespoke cards,
 questions or classifier your callset calls for.
 
 ## License

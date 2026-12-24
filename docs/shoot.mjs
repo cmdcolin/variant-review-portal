@@ -97,7 +97,9 @@ try {
     await page.reload({ waitUntil: 'networkidle0' })
     await page.waitForSelector('main')
     for (const key of keys) {
-      await page.keyboard.press(key)
+      await page.keyboard.press(
+        /** @type {import('puppeteer').KeyInput} */ (key),
+      )
     }
     const file = path.join(out, `${name}.png`)
     if (whole) {
@@ -106,12 +108,19 @@ try {
       // a window tall enough that each picture is drawn at its own size, and
       // a header that scrolls away rather than covering the card
       await page.addStyleTag({ content: 'header { position: static }' })
-      const card = await page.waitForSelector('.card[data-current="true"]')
-      await page.waitForFunction(() =>
-        [...document.querySelectorAll('.card[data-current="true"] img')]
-          .filter(img => !img.closest('details:not([open])'))
-          .every(img => img.complete && img.naturalWidth),
+      // null only when waiting for an element to go
+      const card = /** @type {import('puppeteer').ElementHandle} */ (
+        await page.waitForSelector('.card[data-current="true"]')
       )
+      await page.waitForFunction(() => {
+        /** @type {NodeListOf<HTMLImageElement>} */
+        const images = document.querySelectorAll(
+          '.card[data-current="true"] img',
+        )
+        return [...images]
+          .filter(img => !img.closest('details:not([open])'))
+          .every(img => img.complete && img.naturalWidth)
+      })
       // past the cursor's bar on the left, and as much room on the right as
       // the card's own padding leaves on the left
       const clip = await card.evaluate(el => {

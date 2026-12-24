@@ -17,6 +17,7 @@ import {
   SUPPORT,
   supportChoices,
 } from '../lib/cards.mjs'
+import { reportErrors } from '../lib/errors.mjs'
 import { readVcfText } from '../lib/files.mjs'
 import { renderPage } from '../lib/page.mjs'
 import { QUESTION, readQuestion, VERDICTS } from '../lib/review.mjs'
@@ -28,6 +29,8 @@ import {
   TRIO_SUPPORT,
   trioVerdicts,
 } from '../lib/trio.mjs'
+
+reportErrors('variant-review-portal')
 
 const HELP = `Usage: variant-review-portal --vcf <file> --images <tracks>=<dir> --support <keys> --out <dir>
 
@@ -99,6 +102,7 @@ Options:
               Web reaches it
 `
 
+/** @returns {never} */
 function fail(message) {
   console.error(`variant-review-portal: ${message}`)
   process.exit(1)
@@ -138,7 +142,11 @@ function readManifest(dir) {
   if (!fs.existsSync(manifest)) {
     fail(`${manifest} not found: render ${dir} with jb2export batch --manifest`)
   }
-  return parseManifest(fs.readFileSync(manifest, 'utf8'))
+  try {
+    return parseManifest(fs.readFileSync(manifest, 'utf8'))
+  } catch (/** @type {any} */ error) {
+    throw new Error(`${dir}: ${error.message}`, { cause: error })
+  }
 }
 
 const sets = images.map(arg => {
@@ -199,7 +207,11 @@ function trioOptions() {
     )
   }
   const { trio, members } = readTrio({
-    pedigreeText: fs.readFileSync(values.pedigree, 'utf8'),
+    pedigreeText: fs.readFileSync(
+      // trioOptions is only called with --pedigree
+      /** @type {string} */ (values.pedigree),
+      'utf8',
+    ),
     samples: readVcf(vcfText).samples,
     child: values.child,
   })
@@ -222,7 +234,7 @@ function trioOptions() {
 let trio
 try {
   trio = values.pedigree ? trioOptions() : undefined
-} catch (error) {
+} catch (/** @type {any} */ error) {
   fail(error.message)
 }
 if (!trio && !values.support) {
@@ -236,6 +248,8 @@ if (!trio && !values.support) {
     ].join('\n'),
   )
 }
+// given wherever there is no trio, or the run has failed by here
+const supportArg = /** @type {string} */ (values.support)
 let asked
 try {
   asked = values.question
@@ -243,7 +257,7 @@ try {
     : trio
       ? { question: TRIO_QUESTION, choices: trioVerdicts(trio.members) }
       : { question: QUESTION, choices: VERDICTS }
-} catch (error) {
+} catch (/** @type {any} */ error) {
   fail(`--question ${values.question}: ${error.message}`)
 }
 const fromImages = !trio && values.support === 'jb2export'
@@ -254,14 +268,14 @@ try {
     sets,
     contexts,
     link,
-    support: trio || fromImages ? [] : parseSupport(values.support),
+    support: trio || fromImages ? [] : parseSupport(supportArg),
     trio,
     facets: [
       'FILTER',
       ...(values.facet ?? []).flatMap(f => f.split(',')).filter(Boolean),
     ],
   })
-} catch (error) {
+} catch (/** @type {any} */ error) {
   fail(error.message)
 }
 
@@ -280,7 +294,9 @@ function pngSize(file) {
 const dirOf = new Map([...sets, ...contexts].map(s => [s.name, s.dir]))
 for (const card of cards) {
   for (const image of [...card.images, ...card.context]) {
-    const from = image.file && path.join(dirOf.get(image.name), image.file)
+    const from =
+      image.file &&
+      path.join(/** @type {string} */ (dirOf.get(image.name)), image.file)
     if (image.src && fs.existsSync(from)) {
       const dest = path.join(out, 'img', image.name)
       fs.mkdirSync(dest, { recursive: true })
@@ -299,7 +315,10 @@ const overview = values.overview && {
 }
 if (overview) {
   fs.mkdirSync(path.join(out, 'img'), { recursive: true })
-  fs.copyFileSync(values.overview, path.join(out, overview.src))
+  fs.copyFileSync(
+    /** @type {string} */ (values.overview),
+    path.join(out, overview.src),
+  )
 }
 
 // A facet every card agrees on filters nothing, and one with a value a card
@@ -345,7 +364,7 @@ const data = {
     ? 'the reads jb2export counted of the allele no parent is called with'
     : fromImages
       ? 'the reads jb2export counted'
-      : `the caller's ${values.support.replaceAll(',', ', ')}`,
+      : `the caller's ${supportArg.replaceAll(',', ', ')}`,
   question: asked.question,
   verdicts: asked.choices,
   trio: trio ? { members: trio.members } : undefined,
@@ -361,3 +380,9 @@ fs.writeFileSync(
   await renderPage({ data, title }),
 )
 console.log(`wrote ${cards.length} cards to ${path.join(out, 'index.html')}`)
+const bare = cards.filter(c => c.images.every(i => !i.src)).length
+if (bare) {
+  console.warn(
+    `  ${bare} of them have no image: the manifest names files that failed to render or are not in ${sets.map(s => s.dir).join(', ')}`,
+  )
+}

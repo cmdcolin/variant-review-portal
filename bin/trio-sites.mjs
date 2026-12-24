@@ -2,16 +2,18 @@
 import fs from 'node:fs'
 import { parseArgs } from 'node:util'
 
-import { readVcf } from '../lib/cards.mjs'
-import { readVcfText } from '../lib/files.mjs'
+import { messageOf, reportErrors } from '../lib/errors.mjs'
+import { lineBatches } from '../lib/files.mjs'
 import {
   DEFAULT_TRIO_CLASSES,
   parseRegion,
   parseTransmission,
   readTrio,
-  selectSites,
+  siteSelector,
   TRIO_CLASSES,
 } from '../lib/trio.mjs'
+
+reportErrors('variant-review-trio-sites')
 
 const HELP = `Usage: variant-review-trio-sites --vcf <file> --pedigree <file> --out <file>
 
@@ -37,6 +39,7 @@ Options:
   --out           the VCF to write
 `
 
+/** @returns {never} */
 function fail(message) {
   console.error(`variant-review-trio-sites: ${message}`)
   process.exit(1)
@@ -72,30 +75,60 @@ if (unknown.length) {
   )
 }
 
+const pedigreeText = fs.readFileSync(values.pedigree, 'utf8')
+/** @type {ReturnType<typeof siteSelector>} */
+let selector
 try {
-  const vcfText = readVcfText(values.vcf)
-  const { trio, members } = readTrio({
-    pedigreeText: fs.readFileSync(values.pedigree, 'utf8'),
-    samples: readVcf(vcfText).samples,
-    child: values.child,
-  })
-  const { text, counts, kept } = selectSites(vcfText, {
-    trio,
+  selector = siteSelector({
+    readMembers: samples =>
+      readTrio({ pedigreeText, samples, child: values.child }),
     classes,
     region: values.region ? parseRegion(values.region) : undefined,
     transmission: values.transmission
       ? parseTransmission(fs.readFileSync(values.transmission, 'utf8'))
       : [],
   })
-  fs.writeFileSync(values.out, text)
-  console.log(
-    `${members.map(m => `${m.sample} (${m.relationship})`).join(', ')}: ${Object.entries(
-      counts,
-    )
-      .filter(([, n]) => n)
-      .map(([c, n]) => `${TRIO_CLASSES[c]} ${n}`)
-      .join(', ')}. Wrote ${kept} sites to ${values.out}`,
-  )
-} catch (error) {
-  fail(error.message)
+} catch (/** @type {any} */ error) {
+  fail(messageOf(error))
 }
+
+// Written beside the output and moved there when whole, so a run that stops half
+// way leaves no short VCF that reads as a finished one. A pipe, such as
+// `--out >(bgzip > sites.vcf.gz)`, has no beside.
+const { out, vcf } = values
+const isFile =
+  // /dev/stdout reads as a file where the shell sends it to one
+  !/^\/(dev|proc)\//.test(out) &&
+  (fs.statSync(out, { throwIfNoEntry: false })?.isFile() ?? true)
+const target = isFile ? `${out}.partial` : out
+const fd = fs.openSync(target, 'w')
+let kept = 0
+let members
+try {
+  for await (const lines of lineBatches(vcf)) {
+    const taken = lines.filter(line => selector.take(line))
+    if (taken.length) {
+      // writeSync may write a part and say so; this writes the whole or throws
+      fs.writeFileSync(fd, `${taken.join('\n')}\n`)
+      kept += taken.filter(line => !line.startsWith('#')).length
+    }
+  }
+  ;({ members } = selector.finish())
+  fs.closeSync(fd)
+  if (isFile) {
+    fs.renameSync(target, out)
+  }
+} catch (error) {
+  if (isFile) {
+    fs.rmSync(target, { force: true })
+  }
+  throw error
+}
+const found = Object.entries(selector.counts)
+  .filter(([, n]) => n)
+  .map(([c, n]) => `${TRIO_CLASSES[c]} ${n}`)
+  .join(', ')
+// not on stdout, which may be where the VCF went
+console.error(
+  `${members.map(m => `${m.sample} (${m.relationship})`).join(', ')}: ${found || 'no record'}. Wrote ${kept} sites to ${out}`,
+)

@@ -7,6 +7,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
+import { messageOf, reportErrors } from '../lib/errors.mjs'
 import {
   absolutize,
   readSources,
@@ -15,6 +16,8 @@ import {
   sliceFile,
   windowsBed,
 } from '../lib/slice.mjs'
+
+reportErrors('variant-review-slice')
 
 const HELP = `Usage: variant-review-slice --vcf <file> --config <file|URL> --tracks <ids> --out <dir>
 
@@ -54,6 +57,7 @@ Options:
               samtools can read, else bam)
 `
 
+/** @returns {never} */
 function fail(message) {
   console.error(`variant-review-slice: ${message}`)
   process.exit(1)
@@ -64,7 +68,9 @@ function run(command, args) {
     encoding: 'utf8',
     maxBuffer: 2 ** 28,
   })
-  if (result.error?.code === 'ENOENT') {
+  /** @type {NodeJS.ErrnoException | undefined} */
+  const error = result.error
+  if (error?.code === 'ENOENT') {
     fail(`${command} is not on the PATH`)
   }
   return result
@@ -96,21 +102,30 @@ if (values.format && !['cram', 'bam'].includes(values.format)) {
 
 const isUrl = /^https?:\/\//.test(configArg)
 const base = isUrl ? configArg : pathToFileURL(path.resolve(configArg)).href
-const text = isUrl
-  ? await fetch(configArg).then(r => {
-      if (!r.ok) {
-        fail(`${configArg} answered HTTP ${r.status}`)
-      }
-      return r.text()
-    })
-  : fs.readFileSync(configArg, 'utf8')
-const config = absolutize(JSON.parse(text), base)
+async function readConfig() {
+  // the check above does not reach into a hoisted function
+  const from = /** @type {string} */ (configArg)
+  if (!isUrl) {
+    return fs.readFileSync(from, 'utf8')
+  }
+  const res = await fetch(from)
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`)
+  }
+  return res.text()
+}
+let config
+try {
+  config = absolutize(JSON.parse(await readConfig()), base)
+} catch (/** @type {any} */ error) {
+  fail(`--config ${configArg}: ${messageOf(error)}`)
+}
 const trackIds = tracks.split(',').filter(Boolean)
 
 let sources
 try {
   sources = readSources(config, trackIds)
-} catch (error) {
+} catch (/** @type {any} */ error) {
   fail(error.message)
 }
 
@@ -150,6 +165,8 @@ if (format === 'cram' && !reference) {
 // 101, and a smaller cap bought no more time.
 const CRAM_BASES_PER_SLICE = 250_000
 
+const SQ_NAME = /^@SQ\t.*?\bSN:(\S+)/gm
+
 // A range request that gets no answer is the caller's to retry, and a remote
 // BAM answers a few hundred of them here
 const TRIES = 5
@@ -188,6 +205,24 @@ for (const { trackId, url } of sources) {
   const index = run('samtools', ['index', file])
   if (index.status !== 0) {
     fail(`samtools index ${file} failed:\n${index.stderr}`)
+  }
+  const count = run('samtools', ['view', '-c', file])
+  if (count.status === 0 && Number(count.stdout) === 0) {
+    // samtools takes a window on a contig the reads do not have for an empty one
+    const named = new Set(
+      [...run('samtools', ['view', '-H', file]).stdout.matchAll(SQ_NAME)].map(
+        m => m[1],
+      ),
+    )
+    const wanted = [
+      ...new Set(bed.split('\n').flatMap(l => l.split('\t', 1))),
+    ].filter(Boolean)
+    if (!wanted.some(name => named.has(name))) {
+      fail(
+        `"${trackId}" names its contigs ${[...named].slice(0, 3).join(', ')} and the VCF ${wanted.slice(0, 3).join(', ')}: they share none, so its slice is empty`,
+      )
+    }
+    console.warn(`${trackId}: no read in any window of the callset`)
   }
   console.log(`${file}  ${(fs.statSync(file).size / 1e6).toFixed(1)} MB`)
 }

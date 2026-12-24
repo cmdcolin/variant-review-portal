@@ -24,6 +24,7 @@
     "bin",
     "lib"
   ],
+  "packageManager": "pnpm@11.15.1",
   "engines": {
     "node": ">=23.6"
   },
@@ -32,7 +33,8 @@
     "test:browser": "node test/browser.mjs",
     "lint": "oxlint",
     "format": "oxfmt",
-    "format:check": "oxfmt --check"
+    "format:check": "oxfmt --check",
+    "typecheck": "tsrs --noEmit"
   },
   "dependencies": {
     "@gmod/vcf": "^7.4.0",

@@ -150,13 +150,19 @@ const trioBuild = spawnSync(
 assert.equal(trioBuild.status, 0, trioBuild.stderr)
 
 const verdictOf = (page, id) =>
-  page.$eval(`.card[data-id="${id}"]`, el => el.dataset.verdict)
+  page.$eval(
+    `.card[data-id="${id}"]`,
+    (/** @type {any} */ el) => el.dataset.verdict,
+  )
 
 // polled on a timer: a tab behind another gets no animation frames
 const shows = (page, id, verdict) =>
   page.waitForFunction(
-    (i, want) =>
-      document.querySelector(`.card[data-id="${i}"]`)?.dataset.verdict === want,
+    (i, want) => {
+      /** @type {HTMLElement | null} */
+      const card = document.querySelector(`.card[data-id="${i}"]`)
+      return card?.dataset.verdict === want
+    },
     { timeout: 5000, polling: 50 },
     id,
     verdict,
@@ -170,7 +176,7 @@ const browser = await launch({
 try {
   const page = await browser.newPage()
   const problems = []
-  page.on('pageerror', e => problems.push(e.message))
+  page.on('pageerror', (/** @type {any} */ e) => problems.push(e.message))
   page.on('console', m => {
     if (m.type() === 'error') {
       problems.push(m.text())
@@ -197,13 +203,24 @@ try {
   await page.keyboard.press('j')
   await page.keyboard.press('1')
   await page.keyboard.press('1')
-  assert.equal(await page.$eval('.card', el => el.dataset.verdict), 'real')
+  assert.equal(
+    await page.$eval('.card', (/** @type {any} */ el) => el.dataset.verdict),
+    'real',
+  )
   await page.keyboard.press('0')
-  assert.equal(await page.$eval('.card', el => el.dataset.verdict), '')
-  assert.ok(await page.$eval('.card .unanswer', el => el.disabled))
+  assert.equal(
+    await page.$eval('.card', (/** @type {any} */ el) => el.dataset.verdict),
+    '',
+  )
+  assert.ok(
+    await page.$eval('.card .unanswer', (/** @type {any} */ el) => el.disabled),
+  )
   await page.click('.card [data-v="artifact"]')
   await page.click('.card .unanswer')
-  assert.equal(await page.$eval('.card', el => el.dataset.verdict), '')
+  assert.equal(
+    await page.$eval('.card', (/** @type {any} */ el) => el.dataset.verdict),
+    '',
+  )
   await page.keyboard.press('1')
   await page.keyboard.press('n')
   await page.keyboard.type('clean fan')
@@ -223,7 +240,10 @@ try {
     'clean fan',
   )
   assert.equal(
-    await page.$eval('.card', el => el.dataset.verdict + el.dataset.current),
+    await page.$eval(
+      '.card',
+      (/** @type {any} */ el) => el.dataset.verdict + el.dataset.current,
+    ),
     'realtrue',
   )
 
@@ -260,7 +280,7 @@ try {
   await page.goto(url, { waitUntil: 'networkidle0' })
   await page.reload({ waitUntil: 'networkidle0' })
   const second = await browser.newPage()
-  second.on('pageerror', e => problems.push(e.message))
+  second.on('pageerror', (/** @type {any} */ e) => problems.push(e.message))
   await second.goto(url, { waitUntil: 'networkidle0' })
   await page.bringToFront()
   await page.click('.card[data-id="7"] [data-v="artifact"]')
@@ -284,15 +304,21 @@ try {
   // the other puts it back
   await second.evaluate(() => {
     const key = Object.keys(localStorage).find(k => k.startsWith('variant-'))
-    const saved = JSON.parse(localStorage.getItem(key))
+    const saved = JSON.parse(
+      /** @type {string} */ (localStorage.getItem(/** @type {string} */ (key))),
+    )
     delete saved.verdicts['event:der3']
     delete saved.at.verdicts['event:der3']
-    localStorage.setItem(key, JSON.stringify(saved))
+    localStorage.setItem(/** @type {string} */ (key), JSON.stringify(saved))
   })
   await second.waitForFunction(
     () => {
       const key = Object.keys(localStorage).find(k => k.startsWith('variant-'))
-      return JSON.parse(localStorage.getItem(key)).verdicts['event:der3']
+      return JSON.parse(
+        /** @type {string} */ (
+          localStorage.getItem(/** @type {string} */ (key))
+        ),
+      ).verdicts['event:der3']
     },
     { timeout: 5000, polling: 50 },
   )
@@ -310,7 +336,10 @@ try {
       'event:der3\t\t\t\tartifact\t',
     ].join('\n'),
   )
-  const input = await page.$('#importfile')
+  const input =
+    /** @type {import('puppeteer').ElementHandle<HTMLInputElement>} */ (
+      await page.$('#importfile')
+    )
   await input.uploadFile(theirs)
   await shows(page, '7', 'real')
   assert.equal(
@@ -340,7 +369,10 @@ try {
   await page.keyboard.press('2')
   await page.keyboard.up('Tab')
   assert.equal(
-    await page.$eval('.card[data-current]', el => el.dataset.id),
+    await page.$eval(
+      '.card[data-current]',
+      (/** @type {any} */ el) => el.dataset.id,
+    ),
     '6',
   )
   assert.equal(await verdictOf(page, '6'), 'unsure')
@@ -348,7 +380,7 @@ try {
 
   // a card scrolled away from is brought back, not answered
   await page.evaluate(() => {
-    document.activeElement.blur()
+    ;/** @type {HTMLElement} */ (document.activeElement).blur()
     document.body.style.paddingBottom = '3000px'
   })
   await page.keyboard.press('j')
@@ -370,7 +402,11 @@ try {
   await page.evaluate(() => {
     const real = Object.getOwnPropertyDescriptor(Storage.prototype, 'setItem')
     globalThis.restore = () => {
-      Object.defineProperty(Storage.prototype, 'setItem', real)
+      Object.defineProperty(
+        Storage.prototype,
+        'setItem',
+        /** @type {PropertyDescriptor} */ (real),
+      )
     }
     Storage.prototype.setItem = () => {
       throw new DOMException('full', 'QuotaExceededError')
@@ -393,7 +429,9 @@ try {
     { waitUntil: 'networkidle0' },
   )
   assert.deepEqual(
-    await page.$$eval('.card', els => els.map(el => el.dataset.cls)),
+    await page.$$eval('.card', els =>
+      els.map((/** @type {any} */ el) => el.dataset.cls),
+    ),
     ['deNovoCandidate', 'mendelianViolation'],
   )
   assert.match(
@@ -407,7 +445,7 @@ try {
   await page.keyboard.press('j')
   await page.keyboard.press('3')
   assert.equal(
-    await page.$eval('.card', el => el.dataset.verdict),
+    await page.$eval('.card', (/** @type {any} */ el) => el.dataset.verdict),
     'missed:mother',
   )
   assert.match(await text('#tally'), /^1 missed in mother$/)
@@ -445,7 +483,10 @@ try {
   assert.equal(await count('.card[data-selected="true"]'), 0)
   await page.keyboard.press('K')
   assert.equal(await count('.card[data-selected="true"]'), 2)
-  await page.$eval('.card[data-current="true"] .unanswer', el => el.click())
+  await page.$eval(
+    '.card[data-current="true"] .unanswer',
+    (/** @type {any} */ el) => el.click(),
+  )
   assert.match(await text('#msg'), /2 answers cleared/)
   assert.match(await text('#done'), /0 of 2 judged/)
 

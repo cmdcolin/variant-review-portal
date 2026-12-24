@@ -29,6 +29,7 @@ import {
   offeredOnly,
   SCROLL_MS,
   useSaved,
+  useStable,
 } from './saved.mjs'
 
 const IMPACTS = ['HIGH', 'MODERATE', 'LOW', 'MODIFIER']
@@ -195,7 +196,14 @@ function Shot({ img, alt, url, zoomed, onZoom }) {
       src={img.src}
       width={img.width}
       height={img.height}
-      style={img.width ? { '--w': img.width, '--h': img.height } : undefined}
+      style={
+        img.width
+          ? /** @type {React.CSSProperties} */ ({
+              '--w': img.width,
+              '--h': img.height,
+            })
+          : undefined
+      }
       data-zoom={zoomed}
       title="Click to switch between fitted and full size"
       onClick={() => {
@@ -211,24 +219,26 @@ function Shot({ img, alt, url, zoomed, onZoom }) {
   )
 }
 
-const Card = React.memo(function Card({
-  card,
-  label,
-  question,
-  choices,
-  describe,
-  verdict,
-  note,
-  current,
-  selected,
-  onVerdict,
-  onNote,
-  onPick,
-  onEvent,
-  bind,
-  contextOpen,
-  recordOpen,
-}) {
+const Card = React.memo(function Card(
+  /** @type {Record<string, any>} */ {
+    card,
+    label,
+    question,
+    choices,
+    describe,
+    verdict,
+    note,
+    current,
+    selected,
+    onVerdict,
+    onNote,
+    onPick,
+    onEvent,
+    bind,
+    contextOpen,
+    recordOpen,
+  },
+) {
   const [zoomed, setZoomed] = useState(false)
   return (
     <article
@@ -241,7 +251,8 @@ const Card = React.memo(function Card({
       data-selected={selected ? 'true' : undefined}
       onMouseDown={keepTextUnselected}
       onClick={e => {
-        if (!e.target.closest('a, button, input, summary')) {
+        const target = /** @type {Element} */ (e.target)
+        if (!target.closest('a, button, input, summary')) {
           onPick(card.id, e.shiftKey)
         }
       }}
@@ -711,10 +722,15 @@ export function App({ data }) {
   const wantScroll = useRef(false)
   const scrolledAt = useRef(-Infinity)
   const tabbing = useRef(false)
-  const fileInput = useRef(null)
-  const searchInput = useRef(null)
-  const headerEl = useRef(null)
-  const msgTimer = useRef(undefined)
+  const fileInput = useRef(/** @type {HTMLInputElement | null} */ (null))
+  const searchInput = useRef(/** @type {HTMLInputElement | null} */ (null))
+  // the header is mounted before any effect or key handler reads it
+  const headerEl = useRef(
+    /** @type {HTMLElement} */ (/** @type {unknown} */ (null)),
+  )
+  const msgTimer = useRef(
+    /** @type {ReturnType<typeof setTimeout> | undefined} */ (undefined),
+  )
 
   const state = useMemo(
     () => ({
@@ -877,47 +893,41 @@ export function App({ data }) {
     [selection],
   )
 
-  const pick = useCallback(
-    (id, extend) => {
-      setAnchor(extend ? prev => prev ?? cursor : null)
-      setCursor(id)
-    },
-    [cursor],
-  )
+  const pick = useStable((id, extend) => {
+    setAnchor(extend ? prev => prev ?? cursor : null)
+    setCursor(id)
+  })
 
   // Under a verdict filter the cards just answered leave the list. The cursor
   // steps to the one closing over them, not out of the page with them and not
   // back to the top of a queue the reviewer is deep into.
-  const answer = useCallback(
-    (at, val) => {
-      const ids = selection.includes(at) ? selection : [at]
-      const changes = Object.fromEntries(ids.map(id => [id, val]))
-      const next = mergeEdits(verdicts, changes)
-      const stays = card => matches(card, { ...filter, verdicts: next })
-      const answered = new Set(ids)
-      const first = visible.findIndex(c => answered.has(c.id))
-      const last = visible.findLastIndex(c => answered.has(c.id))
-      const here = visible.find(c => c.id === at)
-      setCursor(
-        here && stays(here)
-          ? at
-          : ((
-              visible.slice(last + 1).find(stays) ??
-              visible.slice(0, Math.max(first, 0)).findLast(stays)
-            )?.id ?? null),
+  const answer = useStable((at, val) => {
+    const ids = selection.includes(at) ? selection : [at]
+    const changes = Object.fromEntries(ids.map(id => [id, val]))
+    const next = mergeEdits(verdicts, changes)
+    const stays = card => matches(card, { ...filter, verdicts: next })
+    const answered = new Set(ids)
+    const first = visible.findIndex(c => answered.has(c.id))
+    const last = visible.findLastIndex(c => answered.has(c.id))
+    const here = visible.find(c => c.id === at)
+    setCursor(
+      here && stays(here)
+        ? at
+        : ((
+            visible.slice(last + 1).find(stays) ??
+            visible.slice(0, Math.max(first, 0)).findLast(stays)
+          )?.id ?? null),
+    )
+    setAnchor(null)
+    setVerdicts(prev => mergeEdits(prev, changes))
+    if (ids.length > 1) {
+      say(
+        val
+          ? `${plural(ids.length, 'card')} answered ${choices.find(b => b.v === val)?.label}`
+          : `${plural(ids.length, 'answer')} cleared`,
       )
-      setAnchor(null)
-      setVerdicts(prev => mergeEdits(prev, changes))
-      if (ids.length > 1) {
-        say(
-          val
-            ? `${plural(ids.length, 'card')} answered ${choices.find(b => b.v === val)?.label}`
-            : `${plural(ids.length, 'answer')} cleared`,
-        )
-      }
-    },
-    [verdicts, filter, visible, selection, choices, say],
-  )
+    }
+  })
 
   const setNote = useCallback((id, text) => {
     setNotes(prev => {
@@ -955,7 +965,7 @@ export function App({ data }) {
       }
       // Enter is then for the row, not for the button that was clicked last
       if (view === 'table') {
-        document.activeElement?.blur()
+        ;/** @type {HTMLElement | null} */ (document.activeElement)?.blur()
       }
       const i = visible.findIndex(c => c.id === cursor)
       const next =
@@ -976,6 +986,8 @@ export function App({ data }) {
         return
       }
       tabbing.current = e.key === 'Tab'
+      // any, as the document itself can be the target, with no tagName
+      /** @type {any} */
       const t = e.target
       if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) {
         if (

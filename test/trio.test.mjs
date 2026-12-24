@@ -13,7 +13,7 @@ import {
   pickTrio,
   readTrio,
   ruleFor,
-  selectSites,
+  siteSelector,
   trioMembers,
   triosOf,
   trioVerdicts,
@@ -179,9 +179,20 @@ const SITES = [
 const VCF = [...HEADER, ...SITES].join('\n')
 const { trio, members } = readTrio({ pedigreeText: KGP_PED, samples: KHV })
 
+function selectSites(vcfText, options = {}) {
+  const selector = siteSelector({
+    readMembers: samples => readTrio({ pedigreeText: KGP_PED, samples }),
+    ...options,
+  })
+  const taken = vcfText.split('\n').filter(line => selector.take(line))
+  assert.deepEqual(selector.finish().trio, trio)
+  return { taken, counts: selector.counts }
+}
+
+const positions = taken => taken.slice(HEADER.length).map(l => l.split('\t')[1])
+
 test('the queue is the flagged records of the region, header kept, in file order', () => {
-  const { text, counts, kept } = selectSites(VCF, {
-    trio,
+  const { taken, counts } = selectSites(VCF, {
     region: parseRegion('1:1-450'),
   })
   assert.deepEqual(counts, {
@@ -190,28 +201,31 @@ test('the queue is the flagged records of the region, header kept, in file order
     consistent: 1,
     unsettled: 0,
   })
-  assert.equal(kept, 3)
-  const lines = text.trim().split('\n')
-  assert.deepEqual(lines.slice(0, HEADER.length), HEADER)
-  assert.deepEqual(
-    lines.slice(HEADER.length).map(l => l.split('\t')[1]),
-    ['100', '200', '400'],
+  assert.deepEqual(taken.slice(0, HEADER.length), HEADER)
+  assert.deepEqual(positions(taken), ['100', '200', '400'])
+})
+
+test('a region on a contig the VCF lacks is refused, an empty one is not', () => {
+  assert.throws(
+    () => selectSites(VCF, { region: parseRegion('chr1:1-450') }),
+    /--region chr1 is no contig of the VCF, which has 1, 2$/,
   )
+  assert.deepEqual(
+    positions(selectSites(VCF, { region: parseRegion('1:7000-8000') }).taken),
+    [],
+  )
+  const declared = VCF.replace('#CHROM', '##contig=<ID=chr9,length=9>\n#CHROM')
+  selectSites(declared, { region: parseRegion('chr9') })
+  for (const text of ['1\t100\t.\tA\tG', '##fileformat=VCFv4.2', '']) {
+    assert.throws(() => selectSites(text), /no #CHROM line/)
+  }
 })
 
 test('--classes picks the classes, a no-call parent leaving a site unsettled', () => {
-  const { text } = selectSites(VCF, {
-    trio,
+  const { taken } = selectSites(VCF, {
     classes: ['consistent', 'unsettled'],
   })
-  assert.deepEqual(
-    text
-      .trim()
-      .split('\n')
-      .slice(HEADER.length)
-      .map(l => l.split('\t')[1]),
-    ['300', '500'],
-  )
+  assert.deepEqual(positions(taken), ['300', '500'])
 })
 
 const why = (gts, extra = {}) =>
@@ -326,7 +340,7 @@ test('the allele no parent is called with is counted as the ALT, or as the reads
     depth: 20,
     novel: true,
   })
-  assert.equal(novelCount(lane, ['2'], 'A', ['G', 'T']).novel, false)
+  assert.equal(novelCount(lane, ['2'], 'A', ['G', 'T'])?.novel, false)
   // an indel's reads can carry it a few bases off its column
   assert.deepEqual(novelCount(lane, ['0'], 'A', ['AAGTTAT']), {
     bases: 'AAGTTAT',
