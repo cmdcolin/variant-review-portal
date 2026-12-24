@@ -6,12 +6,15 @@
 //     snv=https://jbrowse.org/demos/colo829_snv_review/ \
 //     hg008=https://jbrowse.org/demos/hg008_review/ \
 //     trio=https://jbrowse.org/demos/khv_trio_review/
-// Needs puppeteer resolvable from where it is run, and PUPPETEER_EXECUTABLE_PATH
-// where puppeteer's own download is absent. A shot whose portal is not named
-// is skipped.
+// A hosted portal is drawn with this checkout's page over its data and images.
+// Needs puppeteer resolvable from where it is run, PUPPETEER_EXECUTABLE_PATH
+// where puppeteer's own download is absent, and ffmpeg for the film. A shot
+// whose portal is not named is skipped.
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+
+import { film, serveCurrent } from './film.mjs'
 
 const { only, ...portals } = Object.fromEntries(
   process.argv.slice(2).map(arg => arg.split(/=(.*)/s, 2)),
@@ -26,6 +29,31 @@ if (!Object.keys(portals).length) {
 
 // in the README's order, two to a row, each row's pair about the same height
 const SHOTS = [
+  {
+    name: 'review',
+    portal: 'sv',
+    hash: '#sort=format%3AAF&impact=HIGH',
+    height: 912,
+    steps: [
+      {
+        says: 'The 61 high-impact SVs, highest allele fraction first',
+        ms: 2600,
+      },
+      {
+        key: 'j',
+        says: 'A DMD deletion: split reads in the tumor only',
+        ms: 2600,
+      },
+      { key: '1', says: 'Real', ms: 1300 },
+      { key: 'j', says: 'Next: 12 kb out of PTEN', ms: 2600 },
+      { key: '1', says: 'Real', ms: 1300 },
+      { key: 'j', says: 'Next: 39 kb out of CNOT1', ms: 2200 },
+      { key: '1', says: 'Real', ms: 1300 },
+      { key: 'j', says: 'Next: a breakend in LRRC3B', ms: 2600 },
+      { key: '2', says: 'Needs a look', ms: 1500 },
+      { key: 't', show: 'body', says: 'The same queue as a table', ms: 3800 },
+    ],
+  },
   { name: 'complex-event', portal: 'hg008', hash: '#card=event%3Acluster_12' },
   { name: 'inversion', portal: 'hg008', hash: '#card=115', keys: ['1'] },
   { name: 'deletion-pten', portal: 'sv', hash: '#card=366', keys: ['1'] },
@@ -76,6 +104,7 @@ try {
     hash,
     keys = [],
     page: whole,
+    steps,
     height = 1500,
   } of SHOTS) {
     const page = await browser.newPage()
@@ -87,6 +116,9 @@ try {
     const url = /^https?:/.test(portals[portal])
       ? portals[portal]
       : pathToFileURL(path.resolve(portals[portal], 'index.html')).href
+    if (/^https?:/.test(url)) {
+      await serveCurrent(page, url)
+    }
     await page.goto(url, { waitUntil: 'networkidle0' })
     // shots of one portal share its origin's storage, and a later one would
     // inherit an earlier one's verdicts
@@ -102,7 +134,9 @@ try {
       )
     }
     const file = path.join(out, `${name}.png`)
-    if (whole) {
+    if (steps) {
+      await film(page, steps, path.join(out, `${name}.gif`))
+    } else if (whole) {
       await page.screenshot({ path: file })
     } else {
       // a window tall enough that each picture is drawn at its own size, and

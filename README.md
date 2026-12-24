@@ -14,6 +14,8 @@ Live portals:
 - [COLO829 coding variants](https://jbrowse.org/demos/colo829_snv_review/)
 - [1000 Genomes KHV trio](https://jbrowse.org/demos/khv_trio_review/)
 
+[![A review of the COLO829 SVs by keyboard: deletions in DMD, PTEN and CNOT1 marked Real and a breakend in LRRC3B marked Needs a look, then the same queue as a table with its verdicts](docs/gallery/review.gif)](https://jbrowse.org/demos/colo829_review/#sort=format%3AAF&impact=HIGH)
+
 Click a picture to open its card in the hosted portal.
 
 <table>

@@ -26,8 +26,8 @@ pnpm format
 
 CI runs these and the tests on every push.
 
-`lib/saved.mjs` and `lib/errors.mjs` are the same files in gene-review-portal:
-change both.
+`lib/saved.mjs`, `lib/errors.mjs` and `docs/film.mjs` are the same files in
+gene-review-portal: change both.
 
 ## Screenshots
 
@@ -42,6 +42,11 @@ node docs/shoot.mjs sv=https://jbrowse.org/demos/colo829_review/ \
   hg008=https://jbrowse.org/demos/hg008_review/ \
   trio=https://jbrowse.org/demos/khv_trio_review/
 ```
+
+A hosted portal is drawn with this checkout's page over its data and images, so
+a picture can be retaken before the portal is redeployed. `only=review` films
+the README's GIF, which needs `ffmpeg`; its steps and captions are in
+`docs/shoot.mjs`.
 
 A card shot is cropped to the card under the cursor; the table shot is the whole
 window. The SV portal is 135 records over the ONT open-data reads, rendered from
